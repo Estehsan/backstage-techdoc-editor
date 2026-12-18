@@ -632,6 +632,34 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     );
   });
 
+  it('preserves quoted, plain, and block scalar contents while removing unknown tags', () => {
+    const content = [
+      'site_name: "Use !important CSS"',
+      'site_description: "Hello !!"',
+      'plain_note: Use !important CSS',
+      'docs_dir: !!str 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !important',
+      '      emoji_generator: !<tag:yaml.org,2002:python/name:material.extensions.emoji.to_svg>',
+      'theme:',
+      '  features:',
+      '    - |',
+      '      !important stays as block text',
+      '      Hello !!',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('2025');
+    expect(parsed.site_name).toBe('Use !important CSS');
+    expect(parsed.site_description).toBe('Hello !!');
+    expect(parsed.plain_note).toBe('Use !important CSS');
+    expect(parsed.theme).toEqual({
+      features: ['!important stays as block text\nHello !!\n'],
+    });
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),

@@ -514,11 +514,231 @@ function isRecognizedYamlTag(tag: string): boolean {
  * @internal
  */
 function stripYamlTags(content: string): string {
-  return content.replace(
-    /(^|[\s,\[\{])(!![^\s,\[\]{}]+|!<[^>\n]+>|![A-Za-z0-9_./:-]+)(?=\s|$|[,\]}])/gm,
-    (match, prefix: string, tag: string) =>
-      isRecognizedYamlTag(tag) ? match : prefix,
-  );
+  const lines = content.split('\n');
+  const output: string[] = [];
+  let quote: '"' | "'" | null = null;
+  let blockParentIndent: number | null = null;
+  let expectNode = true;
+  const flowStack: string[] = [];
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex];
+    const newline = lineIndex < lines.length - 1 ? '\n' : '';
+    const indentMatch = line.match(/^[ \t]*/)?.[0] ?? '';
+    const lineIndent = indentMatch.length;
+
+    if (blockParentIndent !== null) {
+      if (line.trim() === '') {
+        output.push(line + newline);
+        continue;
+      }
+      if (lineIndent > blockParentIndent) {
+        output.push(line + newline);
+        continue;
+      }
+      blockParentIndent = null;
+    }
+
+    let result = '';
+    let i = 0;
+    if (!quote) {
+      result += indentMatch;
+      i = indentMatch.length;
+      expectNode = true;
+      if (/^---(?=\s|$)/.test(line.slice(i))) {
+        result += '---';
+        i += 3;
+        expectNode = true;
+      }
+    }
+
+    while (i < line.length) {
+      const ch = line[i];
+
+      if (quote === '"') {
+        if (ch === '\\' && i + 1 < line.length) {
+          result += line.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        result += ch;
+        i++;
+        if (ch === '"') {
+          quote = null;
+          expectNode = false;
+        }
+        continue;
+      }
+      if (quote === "'") {
+        result += ch;
+        i++;
+        if (ch === "'") {
+          if (line[i] === "'") {
+            result += line[i];
+            i++;
+          } else {
+            quote = null;
+            expectNode = false;
+          }
+        }
+        continue;
+      }
+
+      // A comment starts at `#` after whitespace (or at the line start).
+      if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+        result += line.slice(i);
+        break;
+      }
+
+      if (ch === '"' || ch === "'") {
+        if (expectNode) {
+          quote = ch;
+          result += ch;
+          i++;
+          continue;
+        }
+        result += ch;
+        i++;
+        continue;
+      }
+
+      if (expectNode) {
+        if (ch === ' ' || ch === '\t') {
+          result += ch;
+          i++;
+          continue;
+        }
+        if (ch === '!') {
+          const tag = readYamlTag(line, i);
+          if (tag === '!' || isRecognizedYamlTag(tag)) {
+            result += tag;
+          }
+          i += tag.length;
+          expectNode = true;
+          continue;
+        }
+        if (ch === '&') {
+          let j = i + 1;
+          while (j < line.length && !/[\s,[\]{}]/.test(line[j])) j++;
+          result += line.slice(i, j);
+          i = j;
+          expectNode = true;
+          continue;
+        }
+        if (ch === '*') {
+          let j = i + 1;
+          while (j < line.length && !/[\s,[\]{}]/.test(line[j])) j++;
+          result += line.slice(i, j);
+          i = j;
+          expectNode = false;
+          continue;
+        }
+        if (ch === '[' || ch === '{') {
+          flowStack.push(ch);
+          result += ch;
+          i++;
+          expectNode = true;
+          continue;
+        }
+        if (ch === ']' || ch === '}') {
+          flowStack.pop();
+          result += ch;
+          i++;
+          expectNode = false;
+          continue;
+        }
+        if (
+          (ch === '-' || ch === '?') &&
+          (i + 1 >= line.length || /\s/.test(line[i + 1]))
+        ) {
+          result += ch;
+          i++;
+          expectNode = true;
+          continue;
+        }
+        if (ch === ':') {
+          result += ch;
+          i++;
+          if (
+            i >= line.length ||
+            /\s/.test(line[i]) ||
+            '[]{},'.includes(line[i])
+          ) {
+            expectNode = true;
+          }
+          continue;
+        }
+        if (ch === '|' || ch === '>') {
+          const rest = line.slice(i);
+          if (/^[|>][+-]?[1-9]?[+-]?(?:[ \t]+#.*)?[ \t]*$/.test(rest)) {
+            result += rest;
+            blockParentIndent = lineIndent;
+            i = line.length;
+            break;
+          }
+        }
+        // A plain scalar starts here; any later `!` belongs to the scalar.
+        expectNode = false;
+        result += ch;
+        i++;
+        continue;
+      }
+
+      if (ch === ':') {
+        const next = line[i + 1];
+        if (
+          next === undefined ||
+          /\s/.test(next) ||
+          next === ',' ||
+          next === ']' ||
+          next === '}'
+        ) {
+          result += ch;
+          i++;
+          expectNode = true;
+          continue;
+        }
+        result += ch;
+        i++;
+        continue;
+      }
+      if (ch === '[' || ch === '{') {
+        flowStack.push(ch);
+        result += ch;
+        i++;
+        expectNode = true;
+        continue;
+      }
+      if (ch === ']' || ch === '}') {
+        flowStack.pop();
+        result += ch;
+        i++;
+        expectNode = false;
+        continue;
+      }
+      if (ch === ',' && flowStack.length > 0) {
+        result += ch;
+        i++;
+        expectNode = true;
+        continue;
+      }
+      result += ch;
+      i++;
+    }
+    output.push(result + newline);
+  }
+  return output.join('');
+}
+
+function readYamlTag(line: string, start: number): string {
+  if (line.startsWith('!<', start)) {
+    const end = line.indexOf('>', start + 2);
+    return end === -1 ? line.slice(start) : line.slice(start, end + 1);
+  }
+  let end = start + 1;
+  if (line[end] === '!') end++;
+  while (end < line.length && /[A-Za-z0-9_./:-]/.test(line[end])) end++;
+  return line.slice(start, end);
 }
 
 /**
