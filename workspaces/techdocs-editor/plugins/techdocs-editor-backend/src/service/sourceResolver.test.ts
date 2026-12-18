@@ -742,6 +742,40 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     ]);
   });
 
+  it('strips unknown tags adjacent to quoted flow keys', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji: {"emoji_index":!!python/name:material.extensions.emoji.twemoji }',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.markdown_extensions).toEqual([
+      {
+        'pymdownx.emoji': {
+          emoji_index: null,
+        },
+      },
+    ]);
+  });
+
+  it('preserves flow plain-scalar continuations across lines while removing unknown tags', () => {
+    const content = [
+      '{site_name: Hello',
+      '  !important CSS,',
+      '  docs_dir: documentation,',
+      '  markdown_extensions: [{pymdownx.emoji: {emoji_index: !!python/name:material.extensions.emoji.twemoji }}]}',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(parsed.site_name).toBe('Hello !important CSS');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),

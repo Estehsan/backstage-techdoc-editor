@@ -520,6 +520,7 @@ function stripYamlTags(content: string): string {
   let blockParentIndent: number | null = null;
   let blockPlainParentIndent: number | null = null;
   let expectNode = true;
+  let lastNodeQuoted = false;
   const flowStack: string[] = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
@@ -560,7 +561,11 @@ function stripYamlTags(content: string): string {
     if (!quote) {
       result += indentMatch;
       i = indentMatch.length;
-      expectNode = true;
+      // Flow plain scalars can continue across lines; only reset node
+      // expectation at the start of a new line outside a flow scalar.
+      if (flowStack.length === 0 || expectNode) {
+        expectNode = true;
+      }
       if (/^---(?=\s|$)/.test(line.slice(i))) {
         result += '---';
         i += 3;
@@ -570,6 +575,10 @@ function stripYamlTags(content: string): string {
 
     while (i < line.length) {
       const ch = line[i];
+
+      if (!quote && ch !== ':' && ch !== ' ' && ch !== '\t') {
+        lastNodeQuoted = false;
+      }
 
       if (quote === '"') {
         if (ch === '\\' && i + 1 < line.length) {
@@ -582,6 +591,7 @@ function stripYamlTags(content: string): string {
         if (ch === '"') {
           quote = null;
           expectNode = false;
+          lastNodeQuoted = true;
         }
         continue;
       }
@@ -595,6 +605,7 @@ function stripYamlTags(content: string): string {
           } else {
             quote = null;
             expectNode = false;
+            lastNodeQuoted = true;
           }
         }
         continue;
@@ -609,6 +620,7 @@ function stripYamlTags(content: string): string {
       if (ch === '"' || ch === "'") {
         if (expectNode) {
           quote = ch;
+          lastNodeQuoted = false;
           result += ch;
           i++;
           continue;
@@ -677,6 +689,7 @@ function stripYamlTags(content: string): string {
         if (ch === ':') {
           result += ch;
           i++;
+          lastNodeQuoted = false;
           if (
             i >= line.length ||
             /\s/.test(line[i]) ||
@@ -715,10 +728,12 @@ function stripYamlTags(content: string): string {
           /\s/.test(next) ||
           next === ',' ||
           next === ']' ||
-          next === '}'
+          next === '}' ||
+          (flowStack.length > 0 && lastNodeQuoted)
         ) {
           result += ch;
           i++;
+          lastNodeQuoted = false;
           expectNode = true;
           blockPlainParentIndent = null;
           afterMappingColon = true;
@@ -726,6 +741,7 @@ function stripYamlTags(content: string): string {
         }
         result += ch;
         i++;
+        lastNodeQuoted = false;
         continue;
       }
       if (ch === '[' || ch === '{') {
