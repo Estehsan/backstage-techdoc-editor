@@ -471,16 +471,53 @@ export function parseMkdocsContent(
   }
 }
 
+// Tags defined by the YAML specification that js-yaml already understands.
+// Standard tags must be kept; only unknown/custom tags are removed on retry.
+const RECOGNIZED_YAML_TAGS = new Set([
+  'str',
+  'int',
+  'float',
+  'bool',
+  'null',
+  'map',
+  'seq',
+  'binary',
+  'timestamp',
+  'omap',
+  'pairs',
+  'set',
+  'merge',
+  'value',
+  'yaml',
+]);
+
+function isRecognizedYamlTag(tag: string): boolean {
+  if (tag.startsWith('!!')) {
+    return RECOGNIZED_YAML_TAGS.has(tag.slice(2));
+  }
+  if (tag.startsWith('!<') && tag.endsWith('>')) {
+    const uri = tag.slice(2, -1);
+    const prefix = 'tag:yaml.org,2002:';
+    return (
+      uri.startsWith(prefix) &&
+      RECOGNIZED_YAML_TAGS.has(uri.slice(prefix.length))
+    );
+  }
+  return false;
+}
+
 /**
- * Remove YAML tag tokens (e.g. `!!python/name:...`, `!<tag:...>`, `!custom`)
- * while leaving the rest of the document intact.
+ * Remove unknown/custom YAML tag tokens (e.g. `!!python/name:...`,
+ * `!<tag:yaml.org,2002:python/name:...>`, `!custom`) while keeping recognized
+ * standard tags (such as `!!str`) and the rest of the document intact.
  *
  * @internal
  */
 function stripYamlTags(content: string): string {
   return content.replace(
     /(^|[\s,\[\{])(!![^\s,\[\]{}]+|!<[^>\n]+>|![A-Za-z0-9_./:-]+)(?=\s|$|[,\]}])/gm,
-    '$1',
+    (match, prefix: string, tag: string) =>
+      isRecognizedYamlTag(tag) ? match : prefix,
   );
 }
 
