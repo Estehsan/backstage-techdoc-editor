@@ -527,6 +527,8 @@ function stripYamlTags(content: string): string {
     const newline = lineIndex < lines.length - 1 ? '\n' : '';
     const indentMatch = line.match(/^[ \t]*/)?.[0] ?? '';
     const lineIndent = indentMatch.length;
+    const sequencePrefix = line.slice(lineIndent).match(/^(?:-[ \t]+)+/)?.[0];
+    const entryIndent = lineIndent + (sequencePrefix?.length ?? 0);
 
     if (blockParentIndent !== null) {
       if (line.trim() === '') {
@@ -554,6 +556,7 @@ function stripYamlTags(content: string): string {
 
     let result = '';
     let i = 0;
+    let afterMappingColon = false;
     if (!quote) {
       result += indentMatch;
       i = indentMatch.length;
@@ -687,15 +690,17 @@ function stripYamlTags(content: string): string {
           const rest = line.slice(i);
           if (/^[|>][+-]?[1-9]?[+-]?(?:[ \t]+#.*)?[ \t]*$/.test(rest)) {
             result += rest;
-            blockParentIndent = lineIndent;
+            blockParentIndent = afterMappingColon ? entryIndent : lineIndent;
             i = line.length;
             break;
           }
         }
         // A plain scalar starts here; any later `!`, `[`, or `]` belongs to
-        // the scalar until its block context ends.
+        // the scalar until its block context ends. In a compact sequence
+        // mapping (`- key: value`), sibling keys align with the entry indent
+        // (after the `- `), not with the dash indentation.
         if (flowStack.length === 0) {
-          blockPlainParentIndent = lineIndent;
+          blockPlainParentIndent = afterMappingColon ? entryIndent : lineIndent;
         }
         expectNode = false;
         result += ch;
@@ -716,6 +721,7 @@ function stripYamlTags(content: string): string {
           i++;
           expectNode = true;
           blockPlainParentIndent = null;
+          afterMappingColon = true;
           continue;
         }
         result += ch;

@@ -705,6 +705,43 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     );
   });
 
+  it('scans sibling fields in compact sequence mappings while stripping unknown tags', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '  - pymdownx.superfences:',
+      '      custom_fences:',
+      '        - name: mermaid',
+      '          class: mermaid',
+      '          format: !!python/name:pymdownx.superfences.fence_code_format',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.markdown_extensions).toEqual([
+      {
+        'pymdownx.emoji': {
+          emoji_index: null,
+        },
+      },
+      {
+        'pymdownx.superfences': {
+          custom_fences: [
+            {
+              name: 'mermaid',
+              class: 'mermaid',
+              format: null,
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),
