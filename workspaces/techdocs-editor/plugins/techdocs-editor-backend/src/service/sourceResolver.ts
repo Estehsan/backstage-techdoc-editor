@@ -521,6 +521,7 @@ function stripYamlTags(content: string): string {
   let blockPlainParentIndent: number | null = null;
   let expectNode = true;
   let lastNodeQuoted = false;
+  let removedTagOnly = false;
   const flowStack: string[] = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
@@ -613,12 +614,17 @@ function stripYamlTags(content: string): string {
 
       // A comment starts at `#` after whitespace (or at the line start).
       if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+        if (removedTagOnly) {
+          result += 'null';
+          removedTagOnly = false;
+        }
         result += line.slice(i);
         break;
       }
 
       if (ch === '"' || ch === "'") {
         if (expectNode) {
+          removedTagOnly = false;
           quote = ch;
           lastNodeQuoted = false;
           result += ch;
@@ -640,6 +646,8 @@ function stripYamlTags(content: string): string {
           const tag = readYamlTag(line, i);
           if (tag === '!' || isRecognizedYamlTag(tag)) {
             result += tag;
+          } else {
+            removedTagOnly = true;
           }
           i += tag.length;
           expectNode = true;
@@ -648,6 +656,7 @@ function stripYamlTags(content: string): string {
         if (ch === '&') {
           let j = i + 1;
           while (j < line.length && !/[\s,[\]{}]/.test(line[j])) j++;
+          removedTagOnly = false;
           result += line.slice(i, j);
           i = j;
           expectNode = true;
@@ -656,12 +665,14 @@ function stripYamlTags(content: string): string {
         if (ch === '*') {
           let j = i + 1;
           while (j < line.length && !/[\s,[\]{}]/.test(line[j])) j++;
+          removedTagOnly = false;
           result += line.slice(i, j);
           i = j;
           expectNode = false;
           continue;
         }
         if (ch === '[' || ch === '{') {
+          removedTagOnly = false;
           flowStack.push(ch);
           result += ch;
           i++;
@@ -669,12 +680,26 @@ function stripYamlTags(content: string): string {
           continue;
         }
         if (ch === ']' || ch === '}') {
+          if (removedTagOnly) {
+            result += 'null';
+            removedTagOnly = false;
+          }
           if (flowStack.length > 0) {
             flowStack.pop();
           }
           result += ch;
           i++;
           expectNode = false;
+          continue;
+        }
+        if (ch === ',' && flowStack.length > 0) {
+          if (removedTagOnly) {
+            result += 'null';
+            removedTagOnly = false;
+          }
+          result += ch;
+          i++;
+          expectNode = true;
           continue;
         }
         if (
@@ -702,6 +727,7 @@ function stripYamlTags(content: string): string {
         if (ch === '|' || ch === '>') {
           const rest = line.slice(i);
           if (/^[|>][+-]?[1-9]?[+-]?(?:[ \t]+#.*)?[ \t]*$/.test(rest)) {
+            removedTagOnly = false;
             result += rest;
             blockParentIndent = afterMappingColon ? entryIndent : lineIndent;
             i = line.length;
@@ -712,6 +738,7 @@ function stripYamlTags(content: string): string {
         // the scalar until its block context ends. In a compact sequence
         // mapping (`- key: value`), sibling keys align with the entry indent
         // (after the `- `), not with the dash indentation.
+        removedTagOnly = false;
         if (flowStack.length === 0) {
           blockPlainParentIndent = afterMappingColon ? entryIndent : lineIndent;
         }
@@ -729,7 +756,8 @@ function stripYamlTags(content: string): string {
           next === ',' ||
           next === ']' ||
           next === '}' ||
-          (flowStack.length > 0 && lastNodeQuoted)
+          (flowStack.length > 0 && lastNodeQuoted) ||
+          (flowStack.length > 0 && (next === '[' || next === '{'))
         ) {
           result += ch;
           i++;
@@ -766,6 +794,10 @@ function stripYamlTags(content: string): string {
       }
       result += ch;
       i++;
+    }
+    if (removedTagOnly) {
+      result += 'null';
+      removedTagOnly = false;
     }
     output.push(result + newline);
   }

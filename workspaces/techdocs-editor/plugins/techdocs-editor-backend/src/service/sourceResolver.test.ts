@@ -776,6 +776,32 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
   });
 
+  it('keeps a null placeholder for tag-only flow-sequence items', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'extra: {callbacks: [!!python/name:builtins.str , !!python/name:builtins.int ]}',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.extra).toEqual({ callbacks: [null, null] });
+  });
+
+  it('recognizes opening collections after unquoted flow keys', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      "extra: {callbacks:[!!python/name:builtins.str '' ]}",
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.extra).toEqual({ callbacks: [''] });
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),
