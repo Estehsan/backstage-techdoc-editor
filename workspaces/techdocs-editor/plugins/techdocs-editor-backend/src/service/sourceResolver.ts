@@ -514,7 +514,8 @@ function isRecognizedYamlTag(tag: string): boolean {
  * @internal
  */
 function stripYamlTags(content: string): string {
-  const lines = content.split('\n');
+  // Normalize CRLF so carriage returns are not scanned as YAML tokens.
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
   const output: string[] = [];
   let quote: '"' | "'" | null = null;
   let blockParentIndent: number | null = null;

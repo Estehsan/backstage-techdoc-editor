@@ -602,6 +602,22 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     );
   });
 
+  it('tolerates unknown tags in CRLF-encoded mkdocs.yml and keeps docs_dir', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '      emoji_generator: !!python/name:material.extensions.emoji.to_svg',
+      '',
+    ].join('\r\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
   it('preserves recognized YAML tags when tolerating unknown python tags', () => {
     const content = [
       'site_name: Example',
