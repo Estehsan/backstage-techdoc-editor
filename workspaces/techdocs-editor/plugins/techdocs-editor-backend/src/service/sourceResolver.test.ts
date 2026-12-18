@@ -802,6 +802,37 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     expect(parsed.extra).toEqual({ callbacks: [''] });
   });
 
+  it('removes a tag before a nested mapping or indented scalar without a null placeholder', () => {
+    const nested = parseMkdocsContent([
+      'site_name: Example',
+      'docs_dir: documentation',
+      'extra: !custom',
+      '  key: value',
+      '',
+    ].join('\n'));
+    expect(nested.extra).toEqual({ key: 'value' });
+
+    const scalar = parseMkdocsContent([
+      'site_name: Example',
+      'docs_dir: !custom',
+      '  documentation',
+      '',
+    ].join('\n'));
+    expect(resolveDocsDirFromMkdocs(scalar, 'docs')).toBe('documentation');
+  });
+
+  it('keeps scalar continuation lines below a mapping key when stripping tags', () => {
+    const parsed = parseMkdocsContent([
+      'site_name:',
+      '  Hello',
+      '  !important CSS',
+      'docs_dir: documentation',
+      '',
+    ].join('\n'));
+    expect(parsed.site_name).toBe('Hello !important CSS');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),

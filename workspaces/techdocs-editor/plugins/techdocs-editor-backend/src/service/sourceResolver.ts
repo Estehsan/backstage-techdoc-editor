@@ -519,10 +519,20 @@ function stripYamlTags(content: string): string {
   let quote: '"' | "'" | null = null;
   let blockParentIndent: number | null = null;
   let blockPlainParentIndent: number | null = null;
+  let pendingMappingValueIndent: number | null = null;
+  let pendingTagParentIndent: number | null = null;
+  let pendingTagOutputIndex: number | null = null;
   let expectNode = true;
   let lastNodeQuoted = false;
   let removedTagOnly = false;
   const flowStack: string[] = [];
+
+  const insertPendingNull = (index: number) => {
+    const previous = output[index];
+    output[index] = previous.endsWith('\n')
+      ? `${previous.slice(0, -1)}null\n`
+      : `${previous}null`;
+  };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex];
@@ -531,6 +541,21 @@ function stripYamlTags(content: string): string {
     const lineIndent = indentMatch.length;
     const sequencePrefix = line.slice(lineIndent).match(/^(?:-[ \t]+)+/)?.[0];
     const entryIndent = lineIndent + (sequencePrefix?.length ?? 0);
+
+    if (pendingTagOutputIndex !== null && pendingTagParentIndent !== null) {
+      if (line.trim() === '') {
+        output.push(line + newline);
+        continue;
+      }
+      if (lineIndent > pendingTagParentIndent) {
+        removedTagOnly = false;
+      } else {
+        insertPendingNull(pendingTagOutputIndex);
+        removedTagOnly = false;
+      }
+      pendingTagParentIndent = null;
+      pendingTagOutputIndex = null;
+    }
 
     if (blockParentIndent !== null) {
       if (line.trim() === '') {
@@ -648,6 +673,10 @@ function stripYamlTags(content: string): string {
             result += tag;
           } else {
             removedTagOnly = true;
+            if (line.slice(i + tag.length).trim() === '') {
+              pendingTagParentIndent = afterMappingColon ? entryIndent : lineIndent;
+              pendingTagOutputIndex = output.length;
+            }
           }
           i += tag.length;
           expectNode = true;
@@ -740,8 +769,13 @@ function stripYamlTags(content: string): string {
         // (after the `- `), not with the dash indentation.
         removedTagOnly = false;
         if (flowStack.length === 0) {
-          blockPlainParentIndent = afterMappingColon ? entryIndent : lineIndent;
+          blockPlainParentIndent = afterMappingColon
+            ? sequencePrefix
+              ? entryIndent
+              : pendingMappingValueIndent ?? entryIndent
+            : lineIndent;
         }
+        pendingMappingValueIndent = null;
         expectNode = false;
         result += ch;
         i++;
@@ -764,6 +798,9 @@ function stripYamlTags(content: string): string {
           lastNodeQuoted = false;
           expectNode = true;
           blockPlainParentIndent = null;
+          if (flowStack.length === 0) {
+            pendingMappingValueIndent = entryIndent;
+          }
           afterMappingColon = true;
           continue;
         }
@@ -795,11 +832,14 @@ function stripYamlTags(content: string): string {
       result += ch;
       i++;
     }
-    if (removedTagOnly) {
+    if (removedTagOnly && pendingTagOutputIndex === null) {
       result += 'null';
       removedTagOnly = false;
     }
     output.push(result + newline);
+  }
+  if (pendingTagOutputIndex !== null) {
+    insertPendingNull(pendingTagOutputIndex);
   }
   return output.join('');
 }
