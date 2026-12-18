@@ -660,6 +660,51 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     });
   });
 
+  it('consumes complete shorthand tags before removing them', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: !folder#source documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
+  it('preserves literal brackets inside block plain scalars while removing unknown tags', () => {
+    const content = [
+      'site_name: My [!important] docs',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.to_svg',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(parsed.site_name).toBe('My [!important] docs');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('preserves literal tags and brackets on block plain-scalar continuation lines', () => {
+    const content = [
+      'site_name: My [!important] docs',
+      '  and [!more] text',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(parseMkdocsContent(content).site_name).toBe(
+      'My [!important] docs and [!more] text',
+    );
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),

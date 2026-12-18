@@ -518,6 +518,7 @@ function stripYamlTags(content: string): string {
   const output: string[] = [];
   let quote: '"' | "'" | null = null;
   let blockParentIndent: number | null = null;
+  let blockPlainParentIndent: number | null = null;
   let expectNode = true;
   const flowStack: string[] = [];
 
@@ -537,6 +538,18 @@ function stripYamlTags(content: string): string {
         continue;
       }
       blockParentIndent = null;
+    }
+
+    if (blockPlainParentIndent !== null) {
+      if (line.trim() === '') {
+        output.push(line + newline);
+        continue;
+      }
+      if (lineIndent > blockPlainParentIndent) {
+        output.push(line + newline);
+        continue;
+      }
+      blockPlainParentIndent = null;
     }
 
     let result = '';
@@ -641,7 +654,9 @@ function stripYamlTags(content: string): string {
           continue;
         }
         if (ch === ']' || ch === '}') {
-          flowStack.pop();
+          if (flowStack.length > 0) {
+            flowStack.pop();
+          }
           result += ch;
           i++;
           expectNode = false;
@@ -677,7 +692,11 @@ function stripYamlTags(content: string): string {
             break;
           }
         }
-        // A plain scalar starts here; any later `!` belongs to the scalar.
+        // A plain scalar starts here; any later `!`, `[`, or `]` belongs to
+        // the scalar until its block context ends.
+        if (flowStack.length === 0) {
+          blockPlainParentIndent = lineIndent;
+        }
         expectNode = false;
         result += ch;
         i++;
@@ -696,6 +715,7 @@ function stripYamlTags(content: string): string {
           result += ch;
           i++;
           expectNode = true;
+          blockPlainParentIndent = null;
           continue;
         }
         result += ch;
@@ -703,14 +723,14 @@ function stripYamlTags(content: string): string {
         continue;
       }
       if (ch === '[' || ch === '{') {
-        flowStack.push(ch);
         result += ch;
         i++;
-        expectNode = true;
         continue;
       }
       if (ch === ']' || ch === '}') {
-        flowStack.pop();
+        if (flowStack.length > 0) {
+          flowStack.pop();
+        }
         result += ch;
         i++;
         expectNode = false;
@@ -737,7 +757,9 @@ function readYamlTag(line: string, start: number): string {
   }
   let end = start + 1;
   if (line[end] === '!') end++;
-  while (end < line.length && /[A-Za-z0-9_./:-]/.test(line[end])) end++;
+  // A shorthand tag suffix may include URI characters such as `#`; only
+  // whitespace and flow indicators end the token.
+  while (end < line.length && !/[\s,[\]{}]/.test(line[end])) end++;
   return line.slice(start, end);
 }
 
