@@ -25,7 +25,7 @@ import { ResolvedSource } from '@estehsaan/backstage-plugin-techdocs-editor-comm
 import { VcsProvider } from '@estehsaan/backstage-plugin-techdocs-editor-node';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import yaml from 'js-yaml';
+import yaml, { YAMLException } from 'js-yaml';
 
 const GITHUB_SLUG_ANNOTATION = 'github.com/project-slug';
 const GITLAB_SLUG_ANNOTATION = 'gitlab.com/project-slug';
@@ -181,10 +181,8 @@ async function resolveLocalDocsDir(basePath: string): Promise<string> {
       path.join(basePath, 'mkdocs.yml'),
       'utf-8',
     );
-    const parsed = yaml.load(mkdocsContent) as
-      | Record<string, unknown>
-      | undefined;
-    const docsDir = parsed?.docs_dir;
+    const parsed = parseMkdocsContent(mkdocsContent);
+    const docsDir = parsed.docs_dir;
     if (typeof docsDir === 'string' && docsDir.length > 0) {
       assertSafeDocsDir(docsDir);
       return docsDir;
@@ -456,7 +454,34 @@ export function parseMkdocsContent(
   if (!mkdocsContent) {
     return {};
   }
-  return (yaml.load(mkdocsContent) as Record<string, unknown>) ?? {};
+  try {
+    return (yaml.load(mkdocsContent) as Record<string, unknown>) ?? {};
+  } catch (err) {
+    // MkDocs Material configs commonly use PyYAML-specific tags such as
+    // `!!python/name:material.extensions.emoji.twemoji`. js-yaml rejects any
+    // unknown tag with a YAMLException, which turned the whole request into a
+    // 500. The editor only reads a few plain keys (docs_dir, etc.), so retry
+    // once with the tags stripped instead of failing.
+    if (!(err instanceof YAMLException) || !/unknown tag/i.test(err.message)) {
+      throw err;
+    }
+    return (
+      (yaml.load(stripYamlTags(mkdocsContent)) as Record<string, unknown>) ?? {}
+    );
+  }
+}
+
+/**
+ * Remove YAML tag tokens (e.g. `!!python/name:...`, `!<tag:...>`, `!custom`)
+ * while leaving the rest of the document intact.
+ *
+ * @internal
+ */
+function stripYamlTags(content: string): string {
+  return content.replace(
+    /(^|[\s,\[\{])(!![^\s,\[\]{}]+|!<[^>\n]+>|![A-Za-z0-9_./:-]+)(?=\s|$|[,\]}])/gm,
+    '$1',
+  );
 }
 
 /**

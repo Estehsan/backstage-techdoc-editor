@@ -586,6 +586,37 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     ).rejects.toThrow('network timeout');
   });
 
+  it('tolerates unknown python tags in mkdocs.yml and keeps docs_dir', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '      emoji_generator: !!python/name:material.extensions.emoji.to_svg',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
+  it('tolerates verbatim python tags in mkdocs.yml and keeps docs_dir', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !<tag:yaml.org,2002:python/name:material.extensions.emoji.twemoji>',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),
