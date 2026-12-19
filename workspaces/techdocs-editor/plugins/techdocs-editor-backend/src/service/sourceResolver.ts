@@ -559,7 +559,16 @@ function stripYamlTags(content: string): string {
       const indentlessSequence =
         lineIndent === pendingTagParentIndent &&
         /^-(?:[ \t]|$)/.test(line.slice(lineIndent));
-      if (lineIndent > pendingTagParentIndent || indentlessSequence) {
+      // A flow collection can start on the next line at the same indentation
+      // as the tag; it is still the tagged value, not a missing/null value.
+      const flowCollection =
+        lineIndent === pendingTagParentIndent &&
+        /^[\[{]/.test(line.slice(lineIndent));
+      if (
+        lineIndent > pendingTagParentIndent ||
+        indentlessSequence ||
+        flowCollection
+      ) {
         dropPendingNull(pendingTagOutputIndex);
         removedTagOnly = false;
       } else {

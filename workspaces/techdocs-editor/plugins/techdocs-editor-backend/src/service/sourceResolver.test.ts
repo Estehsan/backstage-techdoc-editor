@@ -883,6 +883,25 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     ]);
   });
 
+  it('keeps an equally indented flow sequence as the content of a tag-only mapping value', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra:',
+        '  callbacks:',
+        '    !!python/tuple',
+        '    [',
+        '      first,',
+        '      second',
+        '    ]',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.extra).toEqual({ callbacks: ['first', 'second'] });
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('recognizes an indentless sequence as the content of a tagged mapping value', () => {
     const parsed = parseMkdocsContent(
       [
