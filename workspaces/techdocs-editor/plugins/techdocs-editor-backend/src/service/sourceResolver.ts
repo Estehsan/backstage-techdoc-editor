@@ -520,12 +520,22 @@ function parseYamlTagHandles(content: string): Map<string, string> {
   return handles;
 }
 
+function decodeYamlTagUri(uri: string): string {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+  }
+}
+
 function expandYamlTag(
   tag: string,
   tagHandles: Map<string, string>,
 ): string | null {
   if (tag.startsWith('!<') && tag.endsWith('>')) {
-    return tag.slice(2, -1);
+    return decodeYamlTagUri(tag.slice(2, -1));
   }
   if (!tag.startsWith('!') || tag === '!') {
     return null;
@@ -543,7 +553,9 @@ function expandYamlTag(
     }
   }
   const prefix = tagHandles.get(handle);
-  return prefix === undefined ? null : prefix + suffix;
+  return prefix === undefined
+    ? null
+    : decodeYamlTagUri(prefix) + decodeYamlTagUri(suffix);
 }
 
 function isRecognizedYamlTag(
@@ -632,6 +644,7 @@ function stripYamlTags(content: string): string {
       }
       pendingTagParentIndent = null;
       pendingTagOutputIndex = null;
+      pendingMappingValueIndent = null;
     }
 
     if (blockParentIndent !== null) {
@@ -718,9 +731,9 @@ function stripYamlTags(content: string): string {
       if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         if (removedTagOnly) {
           if (pendingTagOutputIndex === null) {
-            pendingTagParentIndent = afterMappingColon
-              ? entryIndent
-              : lineIndent;
+            pendingTagParentIndent =
+              pendingMappingValueIndent ??
+              (afterMappingColon ? entryIndent : lineIndent);
             pendingTagOutputIndex = output.length;
             result += pendingNullMarker;
           } else {
@@ -759,9 +772,9 @@ function stripYamlTags(content: string): string {
           } else {
             removedTagOnly = true;
             if (line.slice(i + tag.length).trim() === '') {
-              pendingTagParentIndent = afterMappingColon
-                ? entryIndent
-                : lineIndent;
+              pendingTagParentIndent =
+                pendingMappingValueIndent ??
+                (afterMappingColon ? entryIndent : lineIndent);
               pendingTagOutputIndex = output.length;
             }
           }

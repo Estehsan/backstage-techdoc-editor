@@ -650,6 +650,78 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     );
   });
 
+  it('preserves percent-encoded standard tag suffixes and declared prefixes when tolerating unknown python tags', () => {
+    const suffix = [
+      '%TAG !std! tag:yaml.org,2002:',
+      '---',
+      'site_name: Example',
+      'docs_dir: !std!%73tr 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(suffix), 'docs')).toBe(
+      '2025',
+    );
+
+    const prefix = [
+      '%TAG !std! tag:yaml.org,2002:%73tr',
+      '---',
+      'site_name: Example',
+      'docs_dir: !std! 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(prefix), 'docs')).toBe(
+      '2025',
+    );
+  });
+
+  it('preserves percent-encoded standard shorthand and verbatim tags when tolerating unknown python tags', () => {
+    const shorthand = [
+      'site_name: Example',
+      'docs_dir: !!%73tr 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(
+      resolveDocsDirFromMkdocs(parseMkdocsContent(shorthand), 'docs'),
+    ).toBe('2025');
+
+    const verbatim = [
+      'site_name: Example',
+      'docs_dir: !<tag:yaml.org,2002:%73tr> 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(verbatim), 'docs')).toBe(
+      '2025',
+    );
+  });
+
+  it('keeps the mapping parent indentation for a standalone tag line', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir:',
+      '  !custom',
+      '  documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('tolerates verbatim python tags in mkdocs.yml and keeps docs_dir', () => {
     const content = [
       'site_name: Example',
