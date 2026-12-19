@@ -819,36 +819,39 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
   });
 
   it('removes a tag before a nested mapping or indented scalar without a null placeholder', () => {
-    const nested = parseMkdocsContent([
-      'site_name: Example',
-      'docs_dir: documentation',
-      'extra: !custom',
-      '  key: value',
-      '',
-    ].join('\n'));
+    const nested = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra: !custom',
+        '  key: value',
+        '',
+      ].join('\n'),
+    );
     expect(nested.extra).toEqual({ key: 'value' });
 
-    const scalar = parseMkdocsContent([
-      'site_name: Example',
-      'docs_dir: !custom',
-      '  documentation',
-      '',
-    ].join('\n'));
+    const scalar = parseMkdocsContent(
+      ['site_name: Example', 'docs_dir: !custom', '  documentation', ''].join(
+        '\n',
+      ),
+    );
     expect(resolveDocsDirFromMkdocs(scalar, 'docs')).toBe('documentation');
   });
 
   it('defers tag-only placeholders past inline comments', () => {
-    const nested = parseMkdocsContent([
-      'site_name: Example',
-      'docs_dir: documentation',
-      'markdown_extensions:',
-      '  - pymdownx.tabbed:',
-      '      alternate_style: true',
-      '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
-      '        kwds:',
-      '          case: lower',
-      '',
-    ].join('\n'));
+    const nested = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'markdown_extensions:',
+        '  - pymdownx.tabbed:',
+        '      alternate_style: true',
+        '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
+        '        kwds:',
+        '          case: lower',
+        '',
+      ].join('\n'),
+    );
     expect(resolveDocsDirFromMkdocs(nested, 'docs')).toBe('documentation');
     expect(nested.markdown_extensions).toEqual([
       {
@@ -859,15 +862,17 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
       },
     ]);
 
-    const empty = parseMkdocsContent([
-      'site_name: Example',
-      'docs_dir: documentation',
-      'markdown_extensions:',
-      '  - pymdownx.tabbed:',
-      '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
-      '      alternate_style: true',
-      '',
-    ].join('\n'));
+    const empty = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'markdown_extensions:',
+        '  - pymdownx.tabbed:',
+        '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
+        '      alternate_style: true',
+        '',
+      ].join('\n'),
+    );
     expect(empty.markdown_extensions).toEqual([
       {
         'pymdownx.tabbed': {
@@ -878,38 +883,59 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     ]);
   });
 
+  it('recognizes an indentless sequence as the content of a tagged mapping value', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra:',
+        '  callbacks: !!python/tuple',
+        '  - first',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.extra).toEqual({ callbacks: ['first'] });
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('skips standalone comments while a tag-only mapping value is pending', () => {
-    const parsed = parseMkdocsContent([
-      'site_name: Example',
-      'docs_dir: documentation',
-      'extra: !custom',
-      '# note',
-      '  key: value',
-      '',
-    ].join('\n'));
+    const parsed = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra: !custom',
+        '# note',
+        '  key: value',
+        '',
+      ].join('\n'),
+    );
     expect(parsed.extra).toEqual({ key: 'value' });
   });
 
   it('retains mapping indentation for separate-line block scalar headers', () => {
-    const parsed = parseMkdocsContent([
-      'site_name:',
-      '  |',
-      '  !important CSS',
-      'docs_dir: documentation',
-      '',
-    ].join('\n'));
+    const parsed = parseMkdocsContent(
+      [
+        'site_name:',
+        '  |',
+        '  !important CSS',
+        'docs_dir: documentation',
+        '',
+      ].join('\n'),
+    );
     expect(parsed.site_name).toBe('!important CSS\n');
     expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
   });
 
   it('keeps scalar continuation lines below a mapping key when stripping tags', () => {
-    const parsed = parseMkdocsContent([
-      'site_name:',
-      '  Hello',
-      '  !important CSS',
-      'docs_dir: documentation',
-      '',
-    ].join('\n'));
+    const parsed = parseMkdocsContent(
+      [
+        'site_name:',
+        '  Hello',
+        '  !important CSS',
+        'docs_dir: documentation',
+        '',
+      ].join('\n'),
+    );
     expect(parsed.site_name).toBe('Hello !important CSS');
     expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
   });

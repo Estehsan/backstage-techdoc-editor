@@ -556,7 +556,10 @@ function stripYamlTags(content: string): string {
         output.push(line + newline);
         continue;
       }
-      if (lineIndent > pendingTagParentIndent) {
+      const indentlessSequence =
+        lineIndent === pendingTagParentIndent &&
+        /^-(?:[ \t]|$)/.test(line.slice(lineIndent));
+      if (lineIndent > pendingTagParentIndent || indentlessSequence) {
         dropPendingNull(pendingTagOutputIndex);
         removedTagOnly = false;
       } else {
@@ -651,7 +654,9 @@ function stripYamlTags(content: string): string {
       if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         if (removedTagOnly) {
           if (pendingTagOutputIndex === null) {
-            pendingTagParentIndent = afterMappingColon ? entryIndent : lineIndent;
+            pendingTagParentIndent = afterMappingColon
+              ? entryIndent
+              : lineIndent;
             pendingTagOutputIndex = output.length;
             result += pendingNullMarker;
           } else {
@@ -690,7 +695,9 @@ function stripYamlTags(content: string): string {
           } else {
             removedTagOnly = true;
             if (line.slice(i + tag.length).trim() === '') {
-              pendingTagParentIndent = afterMappingColon ? entryIndent : lineIndent;
+              pendingTagParentIndent = afterMappingColon
+                ? entryIndent
+                : lineIndent;
               pendingTagOutputIndex = output.length;
             }
           }
@@ -775,7 +782,7 @@ function stripYamlTags(content: string): string {
             removedTagOnly = false;
             result += rest;
             blockParentIndent = afterMappingColon
-              ? pendingMappingValueIndent ?? entryIndent
+              ? (pendingMappingValueIndent ?? entryIndent)
               : lineIndent;
             i = line.length;
             break;
@@ -787,11 +794,13 @@ function stripYamlTags(content: string): string {
         // (after the `- `), not with the dash indentation.
         removedTagOnly = false;
         if (flowStack.length === 0) {
-          blockPlainParentIndent = afterMappingColon
-            ? sequencePrefix
+          if (afterMappingColon) {
+            blockPlainParentIndent = sequencePrefix
               ? entryIndent
-              : pendingMappingValueIndent ?? entryIndent
-            : lineIndent;
+              : (pendingMappingValueIndent ?? entryIndent);
+          } else {
+            blockPlainParentIndent = lineIndent;
+          }
         }
         pendingMappingValueIndent = null;
         expectNode = false;
