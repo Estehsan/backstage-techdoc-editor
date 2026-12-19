@@ -633,6 +633,23 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     );
   });
 
+  it('preserves declared handle standard tags when tolerating unknown python tags', () => {
+    const content = [
+      '%TAG !std! tag:yaml.org,2002:',
+      '---',
+      'site_name: Example',
+      'docs_dir: !std!str 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      '2025',
+    );
+  });
+
   it('tolerates verbatim python tags in mkdocs.yml and keeps docs_dir', () => {
     const content = [
       'site_name: Example',

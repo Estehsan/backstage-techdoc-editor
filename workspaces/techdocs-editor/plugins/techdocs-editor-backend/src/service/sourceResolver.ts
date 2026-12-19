@@ -491,19 +491,73 @@ const RECOGNIZED_YAML_TAGS = new Set([
   'yaml',
 ]);
 
-function isRecognizedYamlTag(tag: string): boolean {
-  if (tag.startsWith('!!')) {
-    return RECOGNIZED_YAML_TAGS.has(tag.slice(2));
+function parseYamlTagHandles(content: string): Map<string, string> {
+  const handles = new Map<string, string>([
+    ['!!', 'tag:yaml.org,2002:'],
+    ['!', '!'],
+  ]);
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/^\uFEFF/, '');
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) {
+      continue;
+    }
+    if (trimmed.startsWith('%TAG')) {
+      const match = line.match(
+        /^%TAG[ \t]+(\S+)[ \t]+(\S+)(?:[ \t]+#.*)?[ \t]*$/,
+      );
+      if (match) {
+        handles.set(match[1], match[2]);
+      }
+      continue;
+    }
+    if (trimmed.startsWith('%')) {
+      continue;
+    }
+    break;
   }
+  return handles;
+}
+
+function expandYamlTag(
+  tag: string,
+  tagHandles: Map<string, string>,
+): string | null {
   if (tag.startsWith('!<') && tag.endsWith('>')) {
-    const uri = tag.slice(2, -1);
-    const prefix = 'tag:yaml.org,2002:';
-    return (
-      uri.startsWith(prefix) &&
-      RECOGNIZED_YAML_TAGS.has(uri.slice(prefix.length))
-    );
+    return tag.slice(2, -1);
   }
-  return false;
+  if (!tag.startsWith('!') || tag === '!') {
+    return null;
+  }
+  let handle = '!';
+  let suffix = tag.slice(1);
+  if (tag.startsWith('!!')) {
+    handle = '!!';
+    suffix = tag.slice(2);
+  } else {
+    const nextBang = tag.indexOf('!', 1);
+    if (nextBang !== -1) {
+      handle = tag.slice(0, nextBang + 1);
+      suffix = tag.slice(nextBang + 1);
+    }
+  }
+  const prefix = tagHandles.get(handle);
+  return prefix === undefined ? null : prefix + suffix;
+}
+
+function isRecognizedYamlTag(
+  tag: string,
+  tagHandles: Map<string, string>,
+): boolean {
+  const uri = expandYamlTag(tag, tagHandles);
+  if (uri === null) {
+    return false;
+  }
+  const prefix = 'tag:yaml.org,2002:';
+  return (
+    uri.startsWith(prefix) && RECOGNIZED_YAML_TAGS.has(uri.slice(prefix.length))
+  );
 }
 
 /**
@@ -514,6 +568,7 @@ function isRecognizedYamlTag(tag: string): boolean {
  * @internal
  */
 function stripYamlTags(content: string): string {
+  const tagHandles = parseYamlTagHandles(content);
   // Normalize CRLF so carriage returns are not scanned as YAML tokens.
   const lines = content.replace(/\r\n?/g, '\n').split('\n');
   const output: string[] = [];
@@ -699,7 +754,7 @@ function stripYamlTags(content: string): string {
         }
         if (ch === '!') {
           const tag = readYamlTag(line, i);
-          if (tag === '!' || isRecognizedYamlTag(tag)) {
+          if (tag === '!' || isRecognizedYamlTag(tag, tagHandles)) {
             result += tag;
           } else {
             removedTagOnly = true;
