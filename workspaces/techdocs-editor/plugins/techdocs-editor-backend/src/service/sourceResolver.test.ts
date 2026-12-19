@@ -878,6 +878,30 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     ]);
   });
 
+  it('skips standalone comments while a tag-only mapping value is pending', () => {
+    const parsed = parseMkdocsContent([
+      'site_name: Example',
+      'docs_dir: documentation',
+      'extra: !custom',
+      '# note',
+      '  key: value',
+      '',
+    ].join('\n'));
+    expect(parsed.extra).toEqual({ key: 'value' });
+  });
+
+  it('retains mapping indentation for separate-line block scalar headers', () => {
+    const parsed = parseMkdocsContent([
+      'site_name:',
+      '  |',
+      '  !important CSS',
+      'docs_dir: documentation',
+      '',
+    ].join('\n'));
+    expect(parsed.site_name).toBe('!important CSS\n');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('keeps scalar continuation lines below a mapping key when stripping tags', () => {
     const parsed = parseMkdocsContent([
       'site_name:',

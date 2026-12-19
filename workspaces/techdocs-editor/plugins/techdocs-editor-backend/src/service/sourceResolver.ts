@@ -552,7 +552,7 @@ function stripYamlTags(content: string): string {
     const entryIndent = lineIndent + (sequencePrefix?.length ?? 0);
 
     if (pendingTagOutputIndex !== null && pendingTagParentIndent !== null) {
-      if (line.trim() === '') {
+      if (line.trim() === '' || line.trimStart().startsWith('#')) {
         output.push(line + newline);
         continue;
       }
@@ -774,7 +774,9 @@ function stripYamlTags(content: string): string {
           if (/^[|>][+-]?[1-9]?[+-]?(?:[ \t]+#.*)?[ \t]*$/.test(rest)) {
             removedTagOnly = false;
             result += rest;
-            blockParentIndent = afterMappingColon ? entryIndent : lineIndent;
+            blockParentIndent = afterMappingColon
+              ? pendingMappingValueIndent ?? entryIndent
+              : lineIndent;
             i = line.length;
             break;
           }
