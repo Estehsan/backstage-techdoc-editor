@@ -528,11 +528,19 @@ function stripYamlTags(content: string): string {
   let removedTagOnly = false;
   const flowStack: string[] = [];
 
+  const pendingNullMarker = '\u0000yaml-pending-null\u0000';
   const insertPendingNull = (index: number) => {
     const previous = output[index];
+    if (previous.includes(pendingNullMarker)) {
+      output[index] = previous.replace(pendingNullMarker, 'null ');
+      return;
+    }
     output[index] = previous.endsWith('\n')
       ? `${previous.slice(0, -1)}null\n`
       : `${previous}null`;
+  };
+  const dropPendingNull = (index: number) => {
+    output[index] = output[index].replace(pendingNullMarker, '');
   };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
@@ -549,6 +557,7 @@ function stripYamlTags(content: string): string {
         continue;
       }
       if (lineIndent > pendingTagParentIndent) {
+        dropPendingNull(pendingTagOutputIndex);
         removedTagOnly = false;
       } else {
         insertPendingNull(pendingTagOutputIndex);
@@ -641,7 +650,13 @@ function stripYamlTags(content: string): string {
       // A comment starts at `#` after whitespace (or at the line start).
       if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         if (removedTagOnly) {
-          result += 'null';
+          if (pendingTagOutputIndex === null) {
+            pendingTagParentIndent = afterMappingColon ? entryIndent : lineIndent;
+            pendingTagOutputIndex = output.length;
+            result += pendingNullMarker;
+          } else {
+            result += 'null';
+          }
           removedTagOnly = false;
         }
         result += line.slice(i);

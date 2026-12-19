@@ -837,6 +837,47 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     expect(resolveDocsDirFromMkdocs(scalar, 'docs')).toBe('documentation');
   });
 
+  it('defers tag-only placeholders past inline comments', () => {
+    const nested = parseMkdocsContent([
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.tabbed:',
+      '      alternate_style: true',
+      '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
+      '        kwds:',
+      '          case: lower',
+      '',
+    ].join('\n'));
+    expect(resolveDocsDirFromMkdocs(nested, 'docs')).toBe('documentation');
+    expect(nested.markdown_extensions).toEqual([
+      {
+        'pymdownx.tabbed': {
+          alternate_style: true,
+          slugify: { kwds: { case: 'lower' } },
+        },
+      },
+    ]);
+
+    const empty = parseMkdocsContent([
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.tabbed:',
+      '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
+      '      alternate_style: true',
+      '',
+    ].join('\n'));
+    expect(empty.markdown_extensions).toEqual([
+      {
+        'pymdownx.tabbed': {
+          slugify: null,
+          alternate_style: true,
+        },
+      },
+    ]);
+  });
+
   it('keeps scalar continuation lines below a mapping key when stripping tags', () => {
     const parsed = parseMkdocsContent([
       'site_name:',
