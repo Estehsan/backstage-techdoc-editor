@@ -586,6 +586,468 @@ describe('fetchMkdocsContent / resolveDocsDirFromMkdocs', () => {
     ).rejects.toThrow('network timeout');
   });
 
+  it('tolerates unknown python tags in mkdocs.yml and keeps docs_dir', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '      emoji_generator: !!python/name:material.extensions.emoji.to_svg',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
+  it('tolerates unknown tags in CRLF-encoded mkdocs.yml and keeps docs_dir', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '      emoji_generator: !!python/name:material.extensions.emoji.to_svg',
+      '',
+    ].join('\r\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
+  it('preserves recognized YAML tags when tolerating unknown python tags', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: !!str 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      '2025',
+    );
+  });
+
+  it('preserves declared handle standard tags when tolerating unknown python tags', () => {
+    const content = [
+      '%TAG !std! tag:yaml.org,2002:',
+      '---',
+      'site_name: Example',
+      'docs_dir: !std!str 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      '2025',
+    );
+  });
+
+  it('preserves percent-encoded standard tag suffixes and declared prefixes when tolerating unknown python tags', () => {
+    const suffix = [
+      '%TAG !std! tag:yaml.org,2002:',
+      '---',
+      'site_name: Example',
+      'docs_dir: !std!%73tr 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(suffix), 'docs')).toBe(
+      '2025',
+    );
+
+    const prefix = [
+      '%TAG !std! tag:yaml.org,2002:%73tr',
+      '---',
+      'site_name: Example',
+      'docs_dir: !std! 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(prefix), 'docs')).toBe(
+      '2025',
+    );
+  });
+
+  it('preserves percent-encoded standard shorthand and verbatim tags when tolerating unknown python tags', () => {
+    const shorthand = [
+      'site_name: Example',
+      'docs_dir: !!%73tr 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(
+      resolveDocsDirFromMkdocs(parseMkdocsContent(shorthand), 'docs'),
+    ).toBe('2025');
+
+    const verbatim = [
+      'site_name: Example',
+      'docs_dir: !<tag:yaml.org,2002:%73tr> 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(verbatim), 'docs')).toBe(
+      '2025',
+    );
+  });
+
+  it('keeps the mapping parent indentation for a standalone tag line', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir:',
+      '  !custom',
+      '  documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('tolerates verbatim python tags in mkdocs.yml and keeps docs_dir', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !<tag:yaml.org,2002:python/name:material.extensions.emoji.twemoji>',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
+  it('preserves quoted, plain, and block scalar contents while removing unknown tags', () => {
+    const content = [
+      'site_name: "Use !important CSS"',
+      'site_description: "Hello !!"',
+      'plain_note: Use !important CSS',
+      'docs_dir: !!str 2025',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !important',
+      '      emoji_generator: !<tag:yaml.org,2002:python/name:material.extensions.emoji.to_svg>',
+      'theme:',
+      '  features:',
+      '    - |',
+      '      !important stays as block text',
+      '      Hello !!',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('2025');
+    expect(parsed.site_name).toBe('Use !important CSS');
+    expect(parsed.site_description).toBe('Hello !!');
+    expect(parsed.plain_note).toBe('Use !important CSS');
+    expect(parsed.theme).toEqual({
+      features: ['!important stays as block text\nHello !!\n'],
+    });
+  });
+
+  it('consumes complete shorthand tags before removing them', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: !folder#source documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(resolveDocsDirFromMkdocs(parseMkdocsContent(content), 'docs')).toBe(
+      'documentation',
+    );
+  });
+
+  it('preserves literal brackets inside block plain scalars while removing unknown tags', () => {
+    const content = [
+      'site_name: My [!important] docs',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.to_svg',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(parsed.site_name).toBe('My [!important] docs');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('preserves literal tags and brackets on block plain-scalar continuation lines', () => {
+    const content = [
+      'site_name: My [!important] docs',
+      '  and [!more] text',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '',
+    ].join('\n');
+
+    expect(parseMkdocsContent(content).site_name).toBe(
+      'My [!important] docs and [!more] text',
+    );
+  });
+
+  it('scans sibling fields in compact sequence mappings while stripping unknown tags', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji:',
+      '      emoji_index: !!python/name:material.extensions.emoji.twemoji',
+      '  - pymdownx.superfences:',
+      '      custom_fences:',
+      '        - name: mermaid',
+      '          class: mermaid',
+      '          format: !!python/name:pymdownx.superfences.fence_code_format',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.markdown_extensions).toEqual([
+      {
+        'pymdownx.emoji': {
+          emoji_index: null,
+        },
+      },
+      {
+        'pymdownx.superfences': {
+          custom_fences: [
+            {
+              name: 'mermaid',
+              class: 'mermaid',
+              format: null,
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('strips unknown tags adjacent to quoted flow keys', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'markdown_extensions:',
+      '  - pymdownx.emoji: {"emoji_index":!!python/name:material.extensions.emoji.twemoji }',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.markdown_extensions).toEqual([
+      {
+        'pymdownx.emoji': {
+          emoji_index: null,
+        },
+      },
+    ]);
+  });
+
+  it('preserves flow plain-scalar continuations across lines while removing unknown tags', () => {
+    const content = [
+      '{site_name: Hello',
+      '  !important CSS,',
+      '  docs_dir: documentation,',
+      '  markdown_extensions: [{pymdownx.emoji: {emoji_index: !!python/name:material.extensions.emoji.twemoji }}]}',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(parsed.site_name).toBe('Hello !important CSS');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('keeps a null placeholder for tag-only flow-sequence items', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      'extra: {callbacks: [!!python/name:builtins.str , !!python/name:builtins.int ]}',
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.extra).toEqual({ callbacks: [null, null] });
+  });
+
+  it('recognizes opening collections after unquoted flow keys', () => {
+    const content = [
+      'site_name: Example',
+      'docs_dir: documentation',
+      "extra: {callbacks:[!!python/name:builtins.str '' ]}",
+      '',
+    ].join('\n');
+
+    const parsed = parseMkdocsContent(content);
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+    expect(parsed.extra).toEqual({ callbacks: [''] });
+  });
+
+  it('removes a tag before a nested mapping or indented scalar without a null placeholder', () => {
+    const nested = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra: !custom',
+        '  key: value',
+        '',
+      ].join('\n'),
+    );
+    expect(nested.extra).toEqual({ key: 'value' });
+
+    const scalar = parseMkdocsContent(
+      ['site_name: Example', 'docs_dir: !custom', '  documentation', ''].join(
+        '\n',
+      ),
+    );
+    expect(resolveDocsDirFromMkdocs(scalar, 'docs')).toBe('documentation');
+  });
+
+  it('defers tag-only placeholders past inline comments', () => {
+    const nested = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'markdown_extensions:',
+        '  - pymdownx.tabbed:',
+        '      alternate_style: true',
+        '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
+        '        kwds:',
+        '          case: lower',
+        '',
+      ].join('\n'),
+    );
+    expect(resolveDocsDirFromMkdocs(nested, 'docs')).toBe('documentation');
+    expect(nested.markdown_extensions).toEqual([
+      {
+        'pymdownx.tabbed': {
+          alternate_style: true,
+          slugify: { kwds: { case: 'lower' } },
+        },
+      },
+    ]);
+
+    const empty = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'markdown_extensions:',
+        '  - pymdownx.tabbed:',
+        '      slugify: !!python/object/apply:pymdownx.slugs.slugify # comment',
+        '      alternate_style: true',
+        '',
+      ].join('\n'),
+    );
+    expect(empty.markdown_extensions).toEqual([
+      {
+        'pymdownx.tabbed': {
+          slugify: null,
+          alternate_style: true,
+        },
+      },
+    ]);
+  });
+
+  it('keeps an equally indented flow sequence as the content of a tag-only mapping value', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra:',
+        '  callbacks:',
+        '    !!python/tuple',
+        '    [',
+        '      first,',
+        '      second',
+        '    ]',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.extra).toEqual({ callbacks: ['first', 'second'] });
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('recognizes an indentless sequence as the content of a tagged mapping value', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra:',
+        '  callbacks: !!python/tuple',
+        '  - first',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.extra).toEqual({ callbacks: ['first'] });
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('skips standalone comments while a tag-only mapping value is pending', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name: Example',
+        'docs_dir: documentation',
+        'extra: !custom',
+        '# note',
+        '  key: value',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.extra).toEqual({ key: 'value' });
+  });
+
+  it('retains mapping indentation for separate-line block scalar headers', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name:',
+        '  |',
+        '  !important CSS',
+        'docs_dir: documentation',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.site_name).toBe('!important CSS\n');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
+  it('keeps scalar continuation lines below a mapping key when stripping tags', () => {
+    const parsed = parseMkdocsContent(
+      [
+        'site_name:',
+        '  Hello',
+        '  !important CSS',
+        'docs_dir: documentation',
+        '',
+      ].join('\n'),
+    );
+    expect(parsed.site_name).toBe('Hello !important CSS');
+    expect(resolveDocsDirFromMkdocs(parsed, 'docs')).toBe('documentation');
+  });
+
   it('rejects an unsafe docs_dir override to prevent path traversal via a malicious mkdocs.yml', () => {
     expect(() =>
       resolveDocsDirFromMkdocs({ docs_dir: '../../etc' }, 'docs'),

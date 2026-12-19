@@ -25,7 +25,7 @@ import { ResolvedSource } from '@estehsaan/backstage-plugin-techdocs-editor-comm
 import { VcsProvider } from '@estehsaan/backstage-plugin-techdocs-editor-node';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import yaml from 'js-yaml';
+import yaml, { YAMLException } from 'js-yaml';
 
 const GITHUB_SLUG_ANNOTATION = 'github.com/project-slug';
 const GITLAB_SLUG_ANNOTATION = 'gitlab.com/project-slug';
@@ -181,10 +181,8 @@ async function resolveLocalDocsDir(basePath: string): Promise<string> {
       path.join(basePath, 'mkdocs.yml'),
       'utf-8',
     );
-    const parsed = yaml.load(mkdocsContent) as
-      | Record<string, unknown>
-      | undefined;
-    const docsDir = parsed?.docs_dir;
+    const parsed = parseMkdocsContent(mkdocsContent);
+    const docsDir = parsed.docs_dir;
     if (typeof docsDir === 'string' && docsDir.length > 0) {
       assertSafeDocsDir(docsDir);
       return docsDir;
@@ -456,7 +454,511 @@ export function parseMkdocsContent(
   if (!mkdocsContent) {
     return {};
   }
-  return (yaml.load(mkdocsContent) as Record<string, unknown>) ?? {};
+  try {
+    return (yaml.load(mkdocsContent) as Record<string, unknown>) ?? {};
+  } catch (err) {
+    // MkDocs Material configs commonly use PyYAML-specific tags such as
+    // `!!python/name:material.extensions.emoji.twemoji`. js-yaml rejects any
+    // unknown tag with a YAMLException, which turned the whole request into a
+    // 500. The editor only reads a few plain keys (docs_dir, etc.), so retry
+    // once with the tags stripped instead of failing.
+    if (!(err instanceof YAMLException) || !/unknown tag/i.test(err.message)) {
+      throw err;
+    }
+    return (
+      (yaml.load(stripYamlTags(mkdocsContent)) as Record<string, unknown>) ?? {}
+    );
+  }
+}
+
+// Tags defined by the YAML specification that js-yaml already understands.
+// Standard tags must be kept; only unknown/custom tags are removed on retry.
+const RECOGNIZED_YAML_TAGS = new Set([
+  'str',
+  'int',
+  'float',
+  'bool',
+  'null',
+  'map',
+  'seq',
+  'binary',
+  'timestamp',
+  'omap',
+  'pairs',
+  'set',
+  'merge',
+  'value',
+  'yaml',
+]);
+
+function parseYamlTagHandles(content: string): Map<string, string> {
+  const handles = new Map<string, string>([
+    ['!!', 'tag:yaml.org,2002:'],
+    ['!', '!'],
+  ]);
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/^\uFEFF/, '');
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) {
+      continue;
+    }
+    if (trimmed.startsWith('%TAG')) {
+      const match = line.match(
+        /^%TAG[ \t]+(\S+)[ \t]+(\S+)(?:[ \t]+#.*)?[ \t]*$/,
+      );
+      if (match) {
+        handles.set(match[1], match[2]);
+      }
+      continue;
+    }
+    if (trimmed.startsWith('%')) {
+      continue;
+    }
+    break;
+  }
+  return handles;
+}
+
+function decodeYamlTagUri(uri: string): string {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+  }
+}
+
+function expandYamlTag(
+  tag: string,
+  tagHandles: Map<string, string>,
+): string | null {
+  if (tag.startsWith('!<') && tag.endsWith('>')) {
+    return decodeYamlTagUri(tag.slice(2, -1));
+  }
+  if (!tag.startsWith('!') || tag === '!') {
+    return null;
+  }
+  let handle = '!';
+  let suffix = tag.slice(1);
+  if (tag.startsWith('!!')) {
+    handle = '!!';
+    suffix = tag.slice(2);
+  } else {
+    const nextBang = tag.indexOf('!', 1);
+    if (nextBang !== -1) {
+      handle = tag.slice(0, nextBang + 1);
+      suffix = tag.slice(nextBang + 1);
+    }
+  }
+  const prefix = tagHandles.get(handle);
+  return prefix === undefined
+    ? null
+    : decodeYamlTagUri(prefix) + decodeYamlTagUri(suffix);
+}
+
+function isRecognizedYamlTag(
+  tag: string,
+  tagHandles: Map<string, string>,
+): boolean {
+  const uri = expandYamlTag(tag, tagHandles);
+  if (uri === null) {
+    return false;
+  }
+  const prefix = 'tag:yaml.org,2002:';
+  return (
+    uri.startsWith(prefix) && RECOGNIZED_YAML_TAGS.has(uri.slice(prefix.length))
+  );
+}
+
+/**
+ * Remove unknown/custom YAML tag tokens (e.g. `!!python/name:...`,
+ * `!<tag:yaml.org,2002:python/name:...>`, `!custom`) while keeping recognized
+ * standard tags (such as `!!str`) and the rest of the document intact.
+ *
+ * @internal
+ */
+function stripYamlTags(content: string): string {
+  const tagHandles = parseYamlTagHandles(content);
+  // Normalize CRLF so carriage returns are not scanned as YAML tokens.
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  const output: string[] = [];
+  let quote: '"' | "'" | null = null;
+  let blockParentIndent: number | null = null;
+  let blockPlainParentIndent: number | null = null;
+  let pendingMappingValueIndent: number | null = null;
+  let pendingTagParentIndent: number | null = null;
+  let pendingTagOutputIndex: number | null = null;
+  let expectNode = true;
+  let lastNodeQuoted = false;
+  let removedTagOnly = false;
+  const flowStack: string[] = [];
+
+  const pendingNullMarker = '\u0000yaml-pending-null\u0000';
+  const insertPendingNull = (index: number) => {
+    const previous = output[index];
+    if (previous.includes(pendingNullMarker)) {
+      output[index] = previous.replace(pendingNullMarker, 'null ');
+      return;
+    }
+    output[index] = previous.endsWith('\n')
+      ? `${previous.slice(0, -1)}null\n`
+      : `${previous}null`;
+  };
+  const dropPendingNull = (index: number) => {
+    output[index] = output[index].replace(pendingNullMarker, '');
+  };
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex];
+    const newline = lineIndex < lines.length - 1 ? '\n' : '';
+    const indentMatch = line.match(/^[ \t]*/)?.[0] ?? '';
+    const lineIndent = indentMatch.length;
+    const sequencePrefix = line.slice(lineIndent).match(/^(?:-[ \t]+)+/)?.[0];
+    const entryIndent = lineIndent + (sequencePrefix?.length ?? 0);
+
+    if (pendingTagOutputIndex !== null && pendingTagParentIndent !== null) {
+      if (line.trim() === '' || line.trimStart().startsWith('#')) {
+        output.push(line + newline);
+        continue;
+      }
+      const indentlessSequence =
+        lineIndent === pendingTagParentIndent &&
+        /^-(?:[ \t]|$)/.test(line.slice(lineIndent));
+      // A flow collection can start on the next line at the same indentation
+      // as the tag; it is still the tagged value, not a missing/null value.
+      const flowCollection =
+        lineIndent === pendingTagParentIndent &&
+        /^[\[{]/.test(line.slice(lineIndent));
+      if (
+        lineIndent > pendingTagParentIndent ||
+        indentlessSequence ||
+        flowCollection
+      ) {
+        dropPendingNull(pendingTagOutputIndex);
+        removedTagOnly = false;
+      } else {
+        insertPendingNull(pendingTagOutputIndex);
+        removedTagOnly = false;
+      }
+      pendingTagParentIndent = null;
+      pendingTagOutputIndex = null;
+      pendingMappingValueIndent = null;
+    }
+
+    if (blockParentIndent !== null) {
+      if (line.trim() === '') {
+        output.push(line + newline);
+        continue;
+      }
+      if (lineIndent > blockParentIndent) {
+        output.push(line + newline);
+        continue;
+      }
+      blockParentIndent = null;
+    }
+
+    if (blockPlainParentIndent !== null) {
+      if (line.trim() === '') {
+        output.push(line + newline);
+        continue;
+      }
+      if (lineIndent > blockPlainParentIndent) {
+        output.push(line + newline);
+        continue;
+      }
+      blockPlainParentIndent = null;
+    }
+
+    let result = '';
+    let i = 0;
+    let afterMappingColon = false;
+    if (!quote) {
+      result += indentMatch;
+      i = indentMatch.length;
+      // Flow plain scalars can continue across lines; only reset node
+      // expectation at the start of a new line outside a flow scalar.
+      if (flowStack.length === 0 || expectNode) {
+        expectNode = true;
+      }
+      if (/^---(?=\s|$)/.test(line.slice(i))) {
+        result += '---';
+        i += 3;
+        expectNode = true;
+      }
+    }
+
+    while (i < line.length) {
+      const ch = line[i];
+
+      if (!quote && ch !== ':' && ch !== ' ' && ch !== '\t') {
+        lastNodeQuoted = false;
+      }
+
+      if (quote === '"') {
+        if (ch === '\\' && i + 1 < line.length) {
+          result += line.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        result += ch;
+        i++;
+        if (ch === '"') {
+          quote = null;
+          expectNode = false;
+          lastNodeQuoted = true;
+        }
+        continue;
+      }
+      if (quote === "'") {
+        result += ch;
+        i++;
+        if (ch === "'") {
+          if (line[i] === "'") {
+            result += line[i];
+            i++;
+          } else {
+            quote = null;
+            expectNode = false;
+            lastNodeQuoted = true;
+          }
+        }
+        continue;
+      }
+
+      // A comment starts at `#` after whitespace (or at the line start).
+      if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+        if (removedTagOnly) {
+          if (pendingTagOutputIndex === null) {
+            pendingTagParentIndent =
+              pendingMappingValueIndent ??
+              (afterMappingColon ? entryIndent : lineIndent);
+            pendingTagOutputIndex = output.length;
+            result += pendingNullMarker;
+          } else {
+            result += 'null';
+          }
+          removedTagOnly = false;
+        }
+        result += line.slice(i);
+        break;
+      }
+
+      if (ch === '"' || ch === "'") {
+        if (expectNode) {
+          removedTagOnly = false;
+          quote = ch;
+          lastNodeQuoted = false;
+          result += ch;
+          i++;
+          continue;
+        }
+        result += ch;
+        i++;
+        continue;
+      }
+
+      if (expectNode) {
+        if (ch === ' ' || ch === '\t') {
+          result += ch;
+          i++;
+          continue;
+        }
+        if (ch === '!') {
+          const tag = readYamlTag(line, i);
+          if (tag === '!' || isRecognizedYamlTag(tag, tagHandles)) {
+            result += tag;
+          } else {
+            removedTagOnly = true;
+            if (line.slice(i + tag.length).trim() === '') {
+              pendingTagParentIndent =
+                pendingMappingValueIndent ??
+                (afterMappingColon ? entryIndent : lineIndent);
+              pendingTagOutputIndex = output.length;
+            }
+          }
+          i += tag.length;
+          expectNode = true;
+          continue;
+        }
+        if (ch === '&') {
+          let j = i + 1;
+          while (j < line.length && !/[\s,[\]{}]/.test(line[j])) j++;
+          removedTagOnly = false;
+          result += line.slice(i, j);
+          i = j;
+          expectNode = true;
+          continue;
+        }
+        if (ch === '*') {
+          let j = i + 1;
+          while (j < line.length && !/[\s,[\]{}]/.test(line[j])) j++;
+          removedTagOnly = false;
+          result += line.slice(i, j);
+          i = j;
+          expectNode = false;
+          continue;
+        }
+        if (ch === '[' || ch === '{') {
+          removedTagOnly = false;
+          flowStack.push(ch);
+          result += ch;
+          i++;
+          expectNode = true;
+          continue;
+        }
+        if (ch === ']' || ch === '}') {
+          if (removedTagOnly) {
+            result += 'null';
+            removedTagOnly = false;
+          }
+          if (flowStack.length > 0) {
+            flowStack.pop();
+          }
+          result += ch;
+          i++;
+          expectNode = false;
+          continue;
+        }
+        if (ch === ',' && flowStack.length > 0) {
+          if (removedTagOnly) {
+            result += 'null';
+            removedTagOnly = false;
+          }
+          result += ch;
+          i++;
+          expectNode = true;
+          continue;
+        }
+        if (
+          (ch === '-' || ch === '?') &&
+          (i + 1 >= line.length || /\s/.test(line[i + 1]))
+        ) {
+          result += ch;
+          i++;
+          expectNode = true;
+          continue;
+        }
+        if (ch === ':') {
+          result += ch;
+          i++;
+          lastNodeQuoted = false;
+          if (
+            i >= line.length ||
+            /\s/.test(line[i]) ||
+            '[]{},'.includes(line[i])
+          ) {
+            expectNode = true;
+          }
+          continue;
+        }
+        if (ch === '|' || ch === '>') {
+          const rest = line.slice(i);
+          if (/^[|>][+-]?[1-9]?[+-]?(?:[ \t]+#.*)?[ \t]*$/.test(rest)) {
+            removedTagOnly = false;
+            result += rest;
+            blockParentIndent = afterMappingColon
+              ? (pendingMappingValueIndent ?? entryIndent)
+              : lineIndent;
+            i = line.length;
+            break;
+          }
+        }
+        // A plain scalar starts here; any later `!`, `[`, or `]` belongs to
+        // the scalar until its block context ends. In a compact sequence
+        // mapping (`- key: value`), sibling keys align with the entry indent
+        // (after the `- `), not with the dash indentation.
+        removedTagOnly = false;
+        if (flowStack.length === 0) {
+          if (afterMappingColon) {
+            blockPlainParentIndent = sequencePrefix
+              ? entryIndent
+              : (pendingMappingValueIndent ?? entryIndent);
+          } else {
+            blockPlainParentIndent = lineIndent;
+          }
+        }
+        pendingMappingValueIndent = null;
+        expectNode = false;
+        result += ch;
+        i++;
+        continue;
+      }
+
+      if (ch === ':') {
+        const next = line[i + 1];
+        if (
+          next === undefined ||
+          /\s/.test(next) ||
+          next === ',' ||
+          next === ']' ||
+          next === '}' ||
+          (flowStack.length > 0 && lastNodeQuoted) ||
+          (flowStack.length > 0 && (next === '[' || next === '{'))
+        ) {
+          result += ch;
+          i++;
+          lastNodeQuoted = false;
+          expectNode = true;
+          blockPlainParentIndent = null;
+          if (flowStack.length === 0) {
+            pendingMappingValueIndent = entryIndent;
+          }
+          afterMappingColon = true;
+          continue;
+        }
+        result += ch;
+        i++;
+        lastNodeQuoted = false;
+        continue;
+      }
+      if (ch === '[' || ch === '{') {
+        result += ch;
+        i++;
+        continue;
+      }
+      if (ch === ']' || ch === '}') {
+        if (flowStack.length > 0) {
+          flowStack.pop();
+        }
+        result += ch;
+        i++;
+        expectNode = false;
+        continue;
+      }
+      if (ch === ',' && flowStack.length > 0) {
+        result += ch;
+        i++;
+        expectNode = true;
+        continue;
+      }
+      result += ch;
+      i++;
+    }
+    if (removedTagOnly && pendingTagOutputIndex === null) {
+      result += 'null';
+      removedTagOnly = false;
+    }
+    output.push(result + newline);
+  }
+  if (pendingTagOutputIndex !== null) {
+    insertPendingNull(pendingTagOutputIndex);
+  }
+  return output.join('');
+}
+
+function readYamlTag(line: string, start: number): string {
+  if (line.startsWith('!<', start)) {
+    const end = line.indexOf('>', start + 2);
+    return end === -1 ? line.slice(start) : line.slice(start, end + 1);
+  }
+  let end = start + 1;
+  if (line[end] === '!') end++;
+  // A shorthand tag suffix may include URI characters such as `#`; only
+  // whitespace and flow indicators end the token.
+  while (end < line.length && !/[\s,[\]{}]/.test(line[end])) end++;
+  return line.slice(start, end);
 }
 
 /**
